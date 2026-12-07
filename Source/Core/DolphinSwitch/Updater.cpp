@@ -34,8 +34,8 @@ namespace DolphinSwitch::Updater
 namespace
 {
 constexpr char kLatestReleaseUrl[] =
-    "https://api.github.com/repos/NaGaa95/dolphin-nx/releases/latest";
-constexpr char kReleaseAssetPrefix[] = "https://github.com/NaGaa95/dolphin-nx/releases/download/";
+    "https://api.github.com/repos/v0lumehi/dolphin-nx/releases/latest";
+constexpr char kReleaseAssetPrefix[] = "https://github.com/v0lumehi/dolphin-nx/releases/download/";
 // Each build installs only its own release asset (a release carries both).
 #ifdef __SWITCH2__
 constexpr char kDefaultLauncherPath[] = "sdmc:/switch/dolphin/dolphin-nx2.nro";
