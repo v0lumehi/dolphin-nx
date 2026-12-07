@@ -113,9 +113,6 @@ jobs:
         run: |
           curl -fL --retry 3 -o "$RUNNER_TEMP/mesa-switch2-sdk.zip" "$MESA_SDK_URL"
           echo "$MESA_SDK_SHA256  $RUNNER_TEMP/mesa-switch2-sdk.zip" | sha256sum -c -
-          # Diagnostic while the workflow is new: where libelf comes from.
-          bsdtar -tf "$RUNNER_TEMP/mesa-switch2-sdk.zip" | grep -iE 'elf|expat' || true
-          ls -l "$DEVKITPRO"/portlibs/switch*/lib/libelf.a "$DEVKITPRO"/portlibs/switch*/lib/libexpat.a || true
 
       - name: Build dolphin-nx2.nro
         run: |
