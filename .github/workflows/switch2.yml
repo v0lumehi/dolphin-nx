@@ -1,0 +1,113 @@
+# Builds dolphin-nx2.nro, the Nintendo Switch 2 (kaiHEN) build, and attaches it to a release when a
+# version tag is pushed. Tools/Switch/build-switch2.sh does the build; this file only prepares what it
+# needs: devkitA64 with libounce and libkaihen, drako3d (built from source) and the Switch 2 Mesa SDK.
+name: Switch 2 build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["ci/**"]
+    tags: ["[0-9]+.[0-9]+.[0-9]+*"]
+
+concurrency:
+  group: switch2-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The [ounce] pacman repository (libounce, libkaihen) and the fingerprint of its signing key.
+  OUNCE_REPO_URL: https://pkg.ouncebrew.org
+  OUNCE_SIGNING_KEY: DFEAE7FA965D1E6C0D41D4D75DB9FDBFA4A4DE29
+  # drako3d and the host tools its build needs, pinned.
+  DRAKOTOOLS_REVISION: 6569f54518b6cea88ef59c1b9486b3d163d31313
+  DRAKO3D_TAG: 0.5.1
+  DRAKO3D_REVISION: 7ee3311e7ae37d00ce0a40429d74455b90400a3a
+  # The Switch 2 Mesa SDK (NVK, EGL, GL and uam2rt), pinned by its SHA-256.
+  MESA_SDK_URL: https://github.com/NaGaa95/nagaa95.github.io/releases/download/mesa-sdk-26.3.1/mesa-26.3.1-switch2-horizon-sdk.zip
+  MESA_SDK_SHA256: 8ddb44134226073f3cfd57ca00893229474605bbee2959fd64dd86b7050cc961
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    container: devkitpro/devkita64:20260219
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install host tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential meson ninja-build bison flex libarchive-tools \
+            curl ca-certificates git python3 pkg-config
+
+      - uses: actions/checkout@v4
+
+      - name: Fetch the submodules the Switch build uses
+        run: |
+          git config --global --add safe.directory '*'
+          # Qt and FFmpeg-bin are prebuilt desktop binaries.
+          git config -f .gitmodules --get-regexp 'submodule\..*\.path' | awk '{ print $2 }' |
+            grep -vE '^Externals/(Qt|FFmpeg-bin)$' > "$RUNNER_TEMP/submodules.txt"
+          xargs -a "$RUNNER_TEMP/submodules.txt" git submodule update --init --depth 1 --
+
+      - name: Install the Switch 2 devkit (libounce, libkaihen)
+        run: |
+          dkp-pacman -Sy --noconfirm devkitA64
+          curl -fsSL "$OUNCE_REPO_URL/ounce.gpg" -o "$RUNNER_TEMP/ounce.gpg"
+          dkp-pacman-key --add "$RUNNER_TEMP/ounce.gpg"
+          # Fails when the downloaded key is not the one named above.
+          dkp-pacman-key --lsign-key "$OUNCE_SIGNING_KEY"
+          printf '\n[ounce]\nServer = %s\n' "$OUNCE_REPO_URL" >> /opt/devkitpro/pacman/etc/pacman.conf
+          dkp-pacman -Sy --needed --noconfirm libounce libkaihen
+          dkp-pacman -Q libounce libkaihen devkitA64
+
+      - name: Build drako3d
+        run: |
+          git clone https://github.com/ouncebrew/drakotools.git "$RUNNER_TEMP/drakotools"
+          git -C "$RUNNER_TEMP/drakotools" checkout --detach "$DRAKOTOOLS_REVISION"
+          meson setup "$RUNNER_TEMP/drakotools/build" "$RUNNER_TEMP/drakotools" --prefix /usr/local
+          ninja -C "$RUNNER_TEMP/drakotools/build" install
+
+          git clone --branch "$DRAKO3D_TAG" --depth 1 https://github.com/ouncebrew/drako3d.git "$RUNNER_TEMP/drako3d"
+          test "$(git -C "$RUNNER_TEMP/drako3d" rev-parse HEAD)" = "$DRAKO3D_REVISION"
+          make -C "$RUNNER_TEMP/drako3d" -j"$(nproc)"
+          make -C "$RUNNER_TEMP/drako3d" install
+          ls -l "$DEVKITPRO/libounce/lib/libdrako3d.a" "$DEVKITPRO/libounce/lib/libdrako3dd.a" \
+            "$DEVKITPRO/libounce/include/drako3d.h" "$DEVKITPRO/libounce/include/drako3d.hpp"
+
+      - name: Download the Switch 2 Mesa SDK
+        run: |
+          curl -fL --retry 3 -o "$RUNNER_TEMP/mesa-switch2-sdk.zip" "$MESA_SDK_URL"
+          echo "$MESA_SDK_SHA256  $RUNNER_TEMP/mesa-switch2-sdk.zip" | sha256sum -c -
+
+      - name: Build dolphin-nx2.nro
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            export DOLPHIN_SWITCH_RELEASE_VERSION="$GITHUB_REF_NAME"
+          fi
+          export DOLPHIN_SWITCH2_JOBS="$(nproc)"
+          bash Tools/Switch/build-switch2.sh "$RUNNER_TEMP/mesa-switch2-sdk.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dolphin-nx2
+          path: build-switch2/Binaries/dolphin-nx2.nro
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dolphin-nx2
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dolphin-nx2.nro \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
