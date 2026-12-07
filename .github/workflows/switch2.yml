@@ -51,16 +51,48 @@ jobs:
             grep -vE '^Externals/(Qt|FFmpeg-bin)$' > "$RUNNER_TEMP/submodules.txt"
           xargs -a "$RUNNER_TEMP/submodules.txt" git submodule update --init --depth 1 --
 
+      # pkg.devkitpro.org refuses some GitHub runners (HTTP 403), so the toolchain update is
+      # downloaded once and kept in the cache; later runs do not ask devkitPro's server.
+      - name: Restore the devkitA64 update
+        uses: actions/cache@v4
+        with:
+          path: /opt/toolchain-pkgs
+          key: devkita64-update-v1
+
+      - name: Update devkitA64
+        run: |
+          # The image has devkitA64 r29; libounce and the Mesa SDK are built with the current one.
+          packages() { find /opt/toolchain-pkgs -name '*.pkg.tar.*' ! -name '*.sig'; }
+          if [[ -z "$(packages)" ]]; then
+            for attempt in 1 2 3 4 5; do
+              if dkp-pacman -Syw --noconfirm --cachedir /opt/toolchain-pkgs devkitA64; then
+                break
+              fi
+              echo "pkg.devkitpro.org did not answer (attempt $attempt)"
+              sleep 30
+            done
+          fi
+          if [[ -z "$(packages)" ]]; then
+            echo "::error::Could not download devkitA64 from pkg.devkitpro.org. Run the job again."
+            exit 1
+          fi
+          packages | xargs dkp-pacman -U --noconfirm
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc" --version | head -n 1
+
       - name: Install the Switch 2 devkit
         run: |
-          dkp-pacman -Sy --noconfirm devkitA64
+          # Only the [ounce] repository is synchronized: what its packages need from devkitPro is
+          # already in the image.
+          conf="$RUNNER_TEMP/pacman-ounce.conf"
+          awk '/^\[/ { skip = ($0 == "[dkp-libs]" || $0 == "[dkp-linux]") } !skip' \
+            /opt/devkitpro/pacman/etc/pacman.conf > "$conf"
+          printf '\n[ounce]\nServer = %s\n' "$OUNCE_REPO_URL" >> "$conf"
           curl -fsSL "$OUNCE_REPO_URL/ounce.gpg" -o "$RUNNER_TEMP/ounce.gpg"
           dkp-pacman-key --add "$RUNNER_TEMP/ounce.gpg"
           # Fails when the downloaded key is not the one named above.
           dkp-pacman-key --lsign-key "$OUNCE_SIGNING_KEY"
-          printf '\n[ounce]\nServer = %s\n' "$OUNCE_REPO_URL" >> /opt/devkitpro/pacman/etc/pacman.conf
           # ouncevk carries the Switch 2 pkg-config that libounce's CMake toolchain asks for.
-          dkp-pacman -Sy --needed --noconfirm libounce ouncevk libkaihen
+          dkp-pacman --config "$conf" -Sy --needed --noconfirm libounce ouncevk libkaihen
           dkp-pacman -Q libounce ouncevk libkaihen devkitA64
 
       - name: Build drako3d
@@ -84,7 +116,6 @@ jobs:
           # Diagnostic while the workflow is new: where libelf comes from.
           bsdtar -tf "$RUNNER_TEMP/mesa-switch2-sdk.zip" | grep -iE 'elf|expat' || true
           ls -l "$DEVKITPRO"/portlibs/switch*/lib/libelf.a "$DEVKITPRO"/portlibs/switch*/lib/libexpat.a || true
-          dkp-pacman -Ss elf || true
 
       - name: Build dolphin-nx2.nro
         run: |
