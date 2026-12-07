@@ -1,6 +1,6 @@
 # Builds dolphin-nx2.nro, the Nintendo Switch 2 (kaiHEN) build, and attaches it to a release when a
 # version tag is pushed. Tools/Switch/build-switch2.sh does the build; this file only prepares what it
-# needs: devkitA64 with libounce and libkaihen, drako3d (built from source) and the Switch 2 Mesa SDK.
+# needs: devkitA64 with the Switch 2 devkit, drako3d (built from source) and the Switch 2 Mesa SDK.
 name: Switch 2 build
 
 on:
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The [ounce] pacman repository (libounce, libkaihen) and the fingerprint of its signing key.
+  # The [ounce] pacman repository (libounce, ouncevk, libkaihen) and the fingerprint of its signing key.
   OUNCE_REPO_URL: https://pkg.ouncebrew.org
   OUNCE_SIGNING_KEY: DFEAE7FA965D1E6C0D41D4D75DB9FDBFA4A4DE29
   # drako3d and the host tools its build needs, pinned.
@@ -51,7 +51,7 @@ jobs:
             grep -vE '^Externals/(Qt|FFmpeg-bin)$' > "$RUNNER_TEMP/submodules.txt"
           xargs -a "$RUNNER_TEMP/submodules.txt" git submodule update --init --depth 1 --
 
-      - name: Install the Switch 2 devkit (libounce, libkaihen)
+      - name: Install the Switch 2 devkit
         run: |
           dkp-pacman -Sy --noconfirm devkitA64
           curl -fsSL "$OUNCE_REPO_URL/ounce.gpg" -o "$RUNNER_TEMP/ounce.gpg"
@@ -59,8 +59,9 @@ jobs:
           # Fails when the downloaded key is not the one named above.
           dkp-pacman-key --lsign-key "$OUNCE_SIGNING_KEY"
           printf '\n[ounce]\nServer = %s\n' "$OUNCE_REPO_URL" >> /opt/devkitpro/pacman/etc/pacman.conf
-          dkp-pacman -Sy --needed --noconfirm libounce libkaihen
-          dkp-pacman -Q libounce libkaihen devkitA64
+          # ouncevk carries the Switch 2 pkg-config that libounce's CMake toolchain asks for.
+          dkp-pacman -Sy --needed --noconfirm libounce ouncevk libkaihen
+          dkp-pacman -Q libounce ouncevk libkaihen devkitA64
 
       - name: Build drako3d
         run: |
@@ -80,6 +81,10 @@ jobs:
         run: |
           curl -fL --retry 3 -o "$RUNNER_TEMP/mesa-switch2-sdk.zip" "$MESA_SDK_URL"
           echo "$MESA_SDK_SHA256  $RUNNER_TEMP/mesa-switch2-sdk.zip" | sha256sum -c -
+          # Diagnostic while the workflow is new: where libelf comes from.
+          bsdtar -tf "$RUNNER_TEMP/mesa-switch2-sdk.zip" | grep -iE 'elf|expat' || true
+          ls -l "$DEVKITPRO"/portlibs/switch*/lib/libelf.a "$DEVKITPRO"/portlibs/switch*/lib/libexpat.a || true
+          dkp-pacman -Ss elf || true
 
       - name: Build dolphin-nx2.nro
         run: |
