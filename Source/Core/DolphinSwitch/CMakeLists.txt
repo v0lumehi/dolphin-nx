@@ -79,7 +79,6 @@ target_link_libraries(dolphin-switch PRIVATE
   Switch::SDL2Image
   Switch::Curl
   Switch::NVK
-  Switch::ELF
   Switch::Expat
   OpenGL::EGL
   smb2
@@ -91,7 +90,8 @@ if(DOLPHIN_SWITCH2)
   # kaiHEN's JIT provider: libounce's jit* functions reference it weakly.
   target_link_libraries(dolphin-switch PRIVATE kaihen)
 else()
-  target_link_libraries(dolphin-switch PRIVATE libusbhsfs)
+  # The Switch Mesa SDK needs libelf; the Switch 2 one does not (and devkitPro has no switch2 libelf).
+  target_link_libraries(dolphin-switch PRIVATE libusbhsfs Switch::ELF)
 endif()
 
 target_link_options(dolphin-switch PRIVATE
